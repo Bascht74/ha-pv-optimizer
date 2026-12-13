@@ -553,6 +553,60 @@ def test_notstromreserve_nimmt_den_abschaltwert_ohne_versatz(blueprint, tag):
     assert ctx["reserve_5"] == 30 and ctx["f_soc"] == 30
 
 
+def _ueber_voll(blueprint, tag, soc, dauer_max=None, tou=95):
+    """21:00, kaum PV, Notstromlast 1,2 kW: die Reserve verlangt rund 200 % der Batterie."""
+    eingaben = {} if dauer_max is None else {"dauer_max_soc": dauer_max}
+    return szenario(blueprint, zeit(tag, 21, 0), soc=soc, forecast=prognose_gleichmaessig(tag, 0.3),
+                    prognose_tage_kwh=(2, 2, 2), input_overrides=eingaben,
+                    zustands_overrides={**_notstrom_zustaende([600] * 48), **_tou(tou), **_leistung(400)})
+
+
+def test_hoechste_untergrenze_deckelt_die_notstromreserve(blueprint, tag):
+    """
+    Verlangt die Reserve mehr, als die Batterie fasst, haelt die Planung sie nicht dauerhaft
+    nahe voll: Die Untergrenze bleibt bei der hoechsten Untergrenze (Standard 90 %), und
+    eine Batterie darueber darf bis dorthin entladen. Geschrieben wird wie immer erst,
+    wenn der Ladestand hoechstens 2 Punkte ueber dem Register steht.
+    """
+    h = _ueber_voll(blueprint, tag, soc=96.0)
+    ctx = h.auswerten()
+    assert ctx["dauer_max_soc"] == 90 and ctx["reserve_5"] > 100
+    assert ctx["f_roh_offen"] == ctx["reserve_5"] and ctx["f_roh"] == 90
+    assert ctx["f_soc"] == 90 and ctx["halten_fall"] is False
+    assert ctx["tou_schreiben"] is True and ctx["tou_schreibwert"] == 90
+    block = next(st for st in blueprint["action"] if isinstance(st, dict) and "if" in st
+                 and str(st["if"]) == str([{"condition": "template", "value_template": "{{ tou_schreiben }}"}]))
+    log = next(a for a in block["then"] if a.get("action") == "logbook.log")
+    meldung = " ".join(str(h._aufloesen(log["data"]["message"], ctx)).split())
+    assert "von 95 % auf 90 % gesetzt" in meldung, meldung
+    assert f"höchstens die höchste Untergrenze 90 % statt {ctx['reserve_5']} %, auf volle 5 % abgerundet." in meldung, meldung
+
+
+def test_hoechste_untergrenze_haelt_darunter_wie_bisher(blueprint, tag):
+    """Unter der Grenze aendert sich nichts: Die Batterie wird auf ihrem Ladestand gehalten."""
+    ctx = _ueber_voll(blueprint, tag, soc=60.0).auswerten(bis="halten_fall")
+    assert ctx["f_roh"] == 90 and ctx["f_soc"] == 60 and ctx["halten_fall"] is True
+
+
+def test_hoechste_untergrenze_100_schaltet_den_deckel_ab(blueprint, tag):
+    """Mit 100 % gilt die bisherige Rechnung: Die Batterie wird bei 98 % gehalten."""
+    ctx = _ueber_voll(blueprint, tag, soc=98.0, dauer_max=100).auswerten(bis="halten_fall")
+    assert ctx["f_roh"] == 100 and ctx["f_soc"] == 98 and ctx["halten_fall"] is True
+
+
+def test_hoechste_untergrenze_deckelt_die_vollladung(blueprint, tag):
+    """
+    Gleiche Lage wie test_vollladung_faellig_hebt_das_ziel_auf_100, aber kaum Auffuellung:
+    Ziel 100 % plus Puffer verlangte eine Untergrenze ueber 90 %; gedeckelt entlaedt die
+    Batterie nachts bis 90 %, das Laden auf 100 % am Tag bleibt unberuehrt.
+    """
+    ctx = szenario(blueprint, zeit(tag, 21, 0), soc=97.0, prognose_tage_kwh=(3, 2, 2),
+                   zustands_overrides=_liste_voll_vor(tag, 9)).auswerten(bis="halten_fall")
+    assert ctx["vollladung_plan"] is True and ctx["ziel_soc_eff"] == 100
+    assert ctx["f_roh_offen"] > 90 and ctx["f_roh"] == 90 and ctx["f_soc"] == 90
+    assert ctx["halten_fall"] is False
+
+
 def test_tou_minimum_wird_ebenfalls_umgerechnet(blueprint, tag):
     """Auch der Rueckfallwert ohne Entlade-Planung meint den echten Ladestand."""
     ctx = _plan60(blueprint, tag, soc=50.0, schatten_soc=62.0)
