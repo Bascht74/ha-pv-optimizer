@@ -227,7 +227,8 @@ def szenario_dachflaechen(blueprint: dict, jetzt: dt.datetime, felder: dict[str,
 def plan_referenz(jetzt: dt.datetime, tage: dict, profil: list[float], *, kap_kwh: float,
                   v3: float = 0.7, v4: float = 0.5, eta: float = 0.92, ziel: float = 90.0,
                   reserve: float = 50.0, minimum: float = 20.0, soc: float | None = None,
-                  notstrom_pct: float = 0.0, vollladung: bool = False, puffer: float = 5.0) -> dict:
+                  notstrom_pct: float = 0.0, vollladung: bool = False, puffer: float = 5.0,
+                  dauer_max: float = 90.0) -> dict:
     """
     tage: Kalenderdatum -> 48 Halbstundenwerte kWh (bereits P50/P10-gemischt).
     Rollierend ab dem laufenden Slot 144 Halbstunden: Ueberschuss je Slot mal Gewicht
@@ -236,6 +237,7 @@ def plan_referenz(jetzt: dt.datetime, tage: dict, profil: list[float], *, kap_kw
     B* = groesstes Zwischenmaximum; Start = erster Slot mit mehr als 0.01 kWh Summe.
     notstrom_pct: Notstromreserve in Prozent (reserve_referenz), auf 5 % aufgerundet als Mindestwert.
     vollladung: faellige Vollladung, Ziel 100 % plus Puffer, auf 5 % aufgerundet (nur mit B* > 0).
+    dauer_max: hoechste Untergrenze, deckelt Ziel, Mindest-Ladestand und Notstromreserve.
     """
     start_idx = jetzt.hour * 2 + (1 if jetzt.minute >= 30 else 0)
     kum = best = 0.0
@@ -256,7 +258,7 @@ def plan_referenz(jetzt: dt.datetime, tage: dict, profil: list[float], *, kap_kw
         f_ziel = math.ceil(round(100 + puffer - b_pct, 1) / 5) * 5
     else:
         f_ziel = ziel - b_pct
-    f_roh = max(f_ziel, min(reserve, 100 - b_pct), math.ceil(notstrom_pct / 5) * 5)
+    f_roh = min(max(f_ziel, min(reserve, 100 - b_pct), math.ceil(notstrom_pct / 5) * 5), dauer_max)
     plan = (f_roh // 5) * 5
     wert = plan if (soc is None or f_roh <= soc) else float(int(soc))
     f_soc = int(min(max(wert, minimum), 100))
