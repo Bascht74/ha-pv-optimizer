@@ -10,6 +10,14 @@ Logbuch-Meldung trägt ihn.
 
 ## [Unreleased]
 
+## [V7.6.0] - 2026-12-13
+
+### Added
+- New input "highest discharge floor" (default 90 %). The discharge planning never sets the floor
+  above it, even when the target or the emergency reserve asks for more. A reserve larger than the
+  battery used to hold it near full for weeks; now a full battery falls back to this value as soon
+  as the house draws power. 100 % turns the limit off.
+
 ## [V7.5.1] - 2026-10-17
 
 ### Fixed
@@ -1237,7 +1245,8 @@ Logbuch-Meldung trägt ihn.
 - The Deye availability check no longer reports an unassigned entity field as an outage,
   which would mask the actual cause.
 
-[Unreleased]: https://github.com/Bascht74/ha-pv-optimizer/compare/V7.5.1...HEAD
+[Unreleased]: https://github.com/Bascht74/ha-pv-optimizer/compare/V7.6.0...HEAD
+[V7.6.0]: https://github.com/Bascht74/ha-pv-optimizer/compare/V7.5.1...V7.6.0
 [V7.5.1]: https://github.com/Bascht74/ha-pv-optimizer/compare/V7.5.0...V7.5.1
 [V7.5.0]: https://github.com/Bascht74/ha-pv-optimizer/compare/V7.4.0...V7.5.0
 [V7.4.0]: https://github.com/Bascht74/ha-pv-optimizer/compare/V7.3.0...V7.4.0

@@ -1,5 +1,5 @@
 blueprint:
-  name: "🌞 Master-Ladesteuerung: PV, Batterie & Wärmepumpe [V7.5.1]"
+  name: "🌞 Master-Ladesteuerung: PV, Batterie & Wärmepumpe [V7.6.0]"
   description: >-
     Lädt die Batterie so, dass sie erst gegen Sonnenuntergang voll wird, und gibt vollen Strom
     frei, wenn die Zeit nicht reicht. Kappt Einspeisespitzen, plant die Entlade-Untergrenze der
@@ -498,6 +498,12 @@ blueprint:
             Ladestand in Prozent, den die Batterie laut Prognose am Ende des besten Sonnentags erreichen soll; die Untergrenze ist dieses Ziel minus die erwartete Auffüllung bis dahin. Ein höherer Mindest-Ladestand geht vor, höchstens bis die Auffüllung die Batterie ganz füllt.
           default: 90
           selector: {"number": {"min": 50, "max": 100, "step": 1, "unit_of_measurement": "%"}}
+        dauer_max_soc:
+          name: "Entlade-Planung: Höchste Untergrenze (%)"
+          description: >-
+            Höher setzt die Entlade-Planung die Untergrenze nie, auch wenn Ziel oder Notstromreserve mehr verlangen. Nach einer Vollladung sinkt die Batterie so wieder bis hierher, sobald das Haus Strom braucht. 100 % = keine Grenze.
+          default: 90
+          selector: {"number": {"min": 80, "max": 100, "step": 1, "unit_of_measurement": "%"}}
         vertrauen_tag3:
           name: "Entlade-Planung: Prognosevertrauen 24 bis 48 Stunden voraus"
           description: >-
@@ -721,7 +727,7 @@ action:
   # GLOBALE VARIABLEN FÜR DEN GESAMTEN ACTION-BLOCK
   # ====================================================================
   - variables:
-      bp_version: "[V7.5.1]"
+      bp_version: "[V7.6.0]"
       # Startzeit des Laufs: Registerwechsel danach markieren eine Entscheidung,
       # die eine eigene Aufzeichnungszeile bekommt.
       lauf_start: "{{ now().isoformat() }}"
@@ -1591,6 +1597,7 @@ action:
       default_tou_soc: !input default_tou_soc
       reserve_soc: !input reserve_soc
       ziel_soc: !input ziel_soc
+      dauer_max_soc: !input dauer_max_soc
       vertrauen_tag3: !input vertrauen_tag3
       vertrauen_tag4: !input vertrauen_tag4
       nacht_p50_anteil: !input nacht_p50_anteil
@@ -2822,7 +2829,9 @@ action:
       reserve_5: "{{ ((reserve_pct / 5) | round(0, 'ceil')) * 5 }}"
       # Mindest-Ladestand gilt, ausser er erzwaenge Einspeisung; nie tiefer als das Ziel
       # zulaesst und nie unter der Notstromreserve.
-      f_roh: "{{ [f_ziel, [reserve_soc | float(50), f_spill] | min, reserve_5] | max }}"
+      f_roh_offen: "{{ [f_ziel, [reserve_soc | float(50), f_spill] | min, reserve_5] | max }}"
+      # Gedeckelt, damit die Batterie nicht dauerhaft nahe voll steht; geht Ziel und Reserve vor.
+      f_roh: "{{ [f_roh_offen, dauer_max_soc | float(90)] | min }}"
       # Ueber dem Ladestand heisst halten; unter dem Minimum nie. Der Planwert
       # wird auf 5 % abgerundet - die Prognose traegt keine feinere Aufloesung,
       # und abrunden ist die Richtung, die eher entlaedt als einspeist.
@@ -3058,6 +3067,7 @@ action:
               'default_tou_soc': default_tou_soc,
               'reserve_soc': reserve_soc,
               'ziel_soc': ziel_soc,
+              'dauer_max_soc': dauer_max_soc,
               'vertrauen_tag3': vertrauen_tag3,
               'vertrauen_tag4': vertrauen_tag4,
               'nacht_p50_anteil': nacht_p50_anteil,
@@ -3078,7 +3088,7 @@ action:
               'ziel_soc_eff': ziel_soc_eff, 'vollladung_faellig': vollladung_faellig, 'tage_seit_voll': tage_seit_voll,
               'vollladung_puffer': vollladung_puffer, 'vollladung_heute': vollladung_heute,
               'plan_tage_seit_voll': plan_tage_seit_voll, 'ziel_heute': ziel_heute,
-              'f_ziel': f_ziel | round(1), 'f_spill': f_spill | round(1), 'f_roh': f_roh | round(1), 'f_soc': f_soc,
+              'f_ziel': f_ziel | round(1), 'f_spill': f_spill | round(1), 'f_roh_offen': f_roh_offen | round(1), 'f_roh': f_roh | round(1), 'f_soc': f_soc,
               'shutdown_soc': shutdown_soc, 'reserve_kwh': reserve_plan.kwh, 'reserve_bis': reserve_plan.bis, 'reserve_pct': reserve_pct,
               'soc_deye': soc_deye, 'soc_fehlt': soc_fehlt, 'schatten_gueltig': schatten_gueltig, 'soc_versatz': soc_versatz | round(2),
               'tou_ist': tou_ist, 'tou_ist_register': tou_ist_register, 'tou_schreibwert': tou_schreibwert,
@@ -3368,7 +3378,7 @@ action:
             {%- if untergrenze_text %} {{ untergrenze_text }}{% endif %}
             (Ziel-Kandidat = Ziel-Ladestand {{ ziel_soc_eff | round(0) }} % − beste Auffüllung
             {%- if vollladung_plan %} {{ b_stern_pct | round(1) }} % + Puffer {{ vollladung_puffer }} %{% if vollladung_versuch > 1 %} im {{ vollladung_versuch }}. Versuch{% endif %} = {{ (ziel_soc_eff + vollladung_puffer - b_stern_pct) | round(1) }} %, auf volle 5 % aufgerundet {{ f_ziel | int }} %
-            {%- else %} {{ b_stern_pct | round(0) }} % = {{ f_ziel | round(1) }} %{% endif %}, Einspeise-Kandidat = 100 % − {{ b_stern_pct | round(0) }} % = {{ f_spill | round(1) }} %, Mindest-Ladestand {{ reserve_soc | round(0) }} %{% if notstrom_profil is not none %}, Notstromreserve = Abschalt-Ladestand {{ shutdown_soc | round(0) }} % + Defizit am Notstromausgang {{ reserve_plan.kwh | round(1) }} kWh{% if reserve_plan.bis %} bis {{ (reserve_plan.bis | as_datetime | as_local).strftime('%d.%m. %H:%M') }} Uhr{% endif %} von {{ batterie_kapazitaet | round(1) }} kWh = {{ reserve_pct | round(1) }} %, aufgerundet {{ reserve_5 | round(0) }} %{% endif %}; Untergrenze = größerer Wert aus Ziel-Kandidat und kleinerem Wert aus Mindest-Ladestand und Einspeise-Kandidat{% if notstrom_profil is not none %}, mindestens die Notstromreserve{% endif %}, auf volle 5 % abgerundet.
+            {%- else %} {{ b_stern_pct | round(0) }} % = {{ f_ziel | round(1) }} %{% endif %}, Einspeise-Kandidat = 100 % − {{ b_stern_pct | round(0) }} % = {{ f_spill | round(1) }} %, Mindest-Ladestand {{ reserve_soc | round(0) }} %{% if notstrom_profil is not none %}, Notstromreserve = Abschalt-Ladestand {{ shutdown_soc | round(0) }} % + Defizit am Notstromausgang {{ reserve_plan.kwh | round(1) }} kWh{% if reserve_plan.bis %} bis {{ (reserve_plan.bis | as_datetime | as_local).strftime('%d.%m. %H:%M') }} Uhr{% endif %} von {{ batterie_kapazitaet | round(1) }} kWh = {{ reserve_pct | round(1) }} %, aufgerundet {{ reserve_5 | round(0) }} %{% endif %}; Untergrenze = größerer Wert aus Ziel-Kandidat und kleinerem Wert aus Mindest-Ladestand und Einspeise-Kandidat{% if notstrom_profil is not none %}, mindestens die Notstromreserve{% endif %}{% if f_roh_offen > f_roh %}, höchstens die höchste Untergrenze {{ dauer_max_soc | round(0) }} % statt {{ f_roh_offen | round(0) }} %{% endif %}, auf volle 5 % abgerundet.
             {% if plan_start and prognose_tage %}Auffüllung ab {{ (plan_start | as_datetime | as_local).strftime('%d.%m. %H:%M') }} Uhr aus {% for t in prognose_tage %}{{ t.name }} {{ '%+.1f' | format(t.bilanz) }} kWh{{ ', ' if not loop.last else '' }}{% endfor %}{% else %}Kein Überschuss in den nächsten 72 Stunden{% endif %} bei {{ batterie_kapazitaet | round(1) }} kWh Kapazität
             {%- if vollladung_plan %}; Ziel 100 %, da Tage ohne Vollladung {{ plan_tage_seit_voll }}{% if plan_tage_seit_voll > tage_seit_voll %} (bis morgen gezählt){% endif %} > {{ vollladung_nach_tagen }}{% endif %}.)
           entity_id: !input helper_logbook_dummy
